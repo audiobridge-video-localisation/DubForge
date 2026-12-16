@@ -979,15 +979,90 @@ a {
   font-size: 13px;
 }
 
-/* dub player */
-.app .player {
+/* player dock: floats at the top of the video's card while the stages scroll under it */
+.app .dock {
+  position: sticky;
+  top: 64px; /* clears the 56px app header */
+  z-index: 20;
   display: grid;
-  justify-items: start;
-  gap: 12px;
-  padding: 16px 18px;
+  gap: 10px;
+  margin: 0 -10px;
+  padding: 10px;
   border: 1px solid var(--a-line);
-  border-radius: 12px;
-  background: #fff;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.94);
+  backdrop-filter: blur(12px) saturate(1.2);
+  box-shadow: 0 8px 24px rgba(21, 23, 28, 0.08);
+}
+.app .dock-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.app .dock-play {
+  flex: 0 0 auto;
+  min-width: 38px;
+  justify-content: center;
+}
+.app .dock-now {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  font-size: 14px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.app .dock-now b {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.app .dock-hint {
+  color: var(--a-muted);
+}
+.app .dock-toggle {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+.app .dock-body {
+  display: grid;
+  gap: 12px;
+}
+.app .dock-body[hidden] {
+  display: none;
+}
+.app .dock-split {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+}
+.app .dock-pane {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.app .dock-label {
+  justify-self: start;
+  color: var(--a-muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.app .dock video {
+  display: block;
+  width: auto;
+  max-width: 100%;
+  max-height: min(300px, 32vh);
+  border: 0;
+  border-radius: 10px;
+  background: #0d0f14;
+}
+
+/* dub player (one pane of the dock) */
+.app .player {
+  width: 100%;
 }
 .app .player-head {
   display: flex;
@@ -1018,23 +1093,9 @@ a {
   background: #fff;
   box-shadow: 0 1px 3px rgba(21, 23, 28, 0.15);
 }
-.app .player-video {
-  width: auto;
-  max-width: 100%;
-  max-height: 340px;
-  border: 1.5px solid var(--edge, #15171c);
-  border-radius: 10px;
-  background: #0d0f14;
-}
 .app .player-audio {
   width: 100%;
   max-width: 520px;
-}
-.app .player-now {
-  margin: 0;
-  max-width: 100%;
-  overflow-wrap: anywhere;
-  font-size: 14px;
 }
 .app .player-stale {
   margin: 0;
@@ -1043,30 +1104,6 @@ a {
   background: #fdf3ee;
   color: #6e3118;
   font-size: 13px;
-}
-.app .mini-player {
-  position: fixed;
-  bottom: 18px;
-  left: 50%;
-  z-index: 60;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 8px 12px 8px 10px;
-  border: 1.5px solid var(--edge, #15171c);
-  border-radius: 999px;
-  background: #fff;
-  box-shadow: 3px 3px 0 var(--edge, #15171c);
-  font-size: 13px;
-  font-weight: 500;
-  transform: translateX(-50%);
-  animation: a-rise 220ms cubic-bezier(0.2, 0.9, 0.25, 1.1) both;
-}
-@keyframes a-rise {
-  from {
-    opacity: 0;
-    transform: translate(-50%, 10px);
-  }
 }
 /* the line being played, and the button that jumps to a line */
 .app .row-playing td {
@@ -1201,9 +1238,15 @@ a {
   border-radius: 12px;
   text-align: center;
 }
+/* the transcript is a fixed window that scrolls on its own, header row frozen, sized
+   to whatever the floating dock leaves on screen (like freeze panes in a spreadsheet) */
 .app .table-wrap {
+  position: relative;
+  max-height: max(320px, calc(100vh - 56px - 8px - var(--dock-h, 0px) - 24px));
+  overflow: auto;
   border: 1px solid var(--a-line);
   border-radius: 12px;
+  scroll-padding-top: 44px;
 }
 .app .table {
   width: 100%;
@@ -1212,7 +1255,7 @@ a {
 }
 .app .table th {
   position: sticky;
-  top: 56px;
+  top: 0;
   z-index: 2;
   padding: 10px 14px;
   border-bottom: 1px solid var(--a-line);
@@ -1696,6 +1739,17 @@ a {
 }
 /* phones and small tablets */
 @media (max-width: 860px) {
+  .app .dock {
+    top: 60px;
+    margin: 0 -6px;
+    padding: 8px;
+  }
+  .app .dock-split {
+    grid-template-columns: 1fr;
+  }
+  .app .dock video {
+    max-height: 24vh;
+  }
   .app .app-header {
     padding: 0 18px;
   }
@@ -1760,14 +1814,6 @@ a {
     animation: none !important;
     transition: none !important;
   }
-}
-
-.app .source-player video {
-  display: block;
-  width: 100%;
-  max-height: 360px;
-  border-radius: 12px;
-  background: #000;
 }
 
 .app .speaker::before {
