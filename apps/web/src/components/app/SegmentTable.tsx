@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import {
   segmentAudioUrl,
@@ -168,6 +168,33 @@ export function SegmentTable({
   const [filter, setFilter] = useState<ReviewFilter>("all");
   const counts = countByFilter(segments);
   const visible = segments.filter((s) => matchesFilter(s, filter));
+  const windowRef = useRef<HTMLDivElement>(null);
+
+  // follow playback: keep the playing line inside the transcript window (scrolling only
+  // the window, never the page), unless the reviewer is typing in it
+  useEffect(() => {
+    const wrap = windowRef.current;
+    if (!wrap || !activeId) return;
+    if (wrap.scrollHeight <= wrap.clientHeight) return; // not a scroll window (narrow screens)
+    const focused = document.activeElement;
+    if (
+      focused &&
+      wrap.contains(focused) &&
+      focused.matches("input, textarea, select")
+    ) {
+      return;
+    }
+    const row = wrap.querySelector<HTMLElement>(
+      `[data-segment-id="${activeId}"]`,
+    );
+    if (!row) return;
+    const head = wrap.querySelector("thead")?.offsetHeight ?? 0;
+    const top = row.offsetTop - head;
+    const bottom = row.offsetTop + row.offsetHeight;
+    if (top < wrap.scrollTop || bottom > wrap.scrollTop + wrap.clientHeight) {
+      wrap.scrollTo({ top: Math.max(0, top - 8), behavior: "smooth" });
+    }
+  }, [activeId]);
 
   return (
     <div className="segments">
@@ -196,14 +223,22 @@ export function SegmentTable({
             : "No lines match this filter."}
         </p>
       ) : (
-        <div className="table-wrap">
+        <div
+          className="table-wrap"
+          ref={windowRef}
+          tabIndex={0}
+          role="region"
+          aria-label="Transcript lines"
+        >
           <table className="table">
             <thead>
               <tr>
                 <th scope="col" className="c-num">
                   #
                 </th>
-                <th scope="col">Time</th>
+                <th scope="col" className="c-time">
+                  Time
+                </th>
                 <th scope="col">Duration</th>
                 <th scope="col">Speaker</th>
                 <th scope="col">Source</th>
@@ -305,6 +340,7 @@ function SegmentRow({
       <tr
         className={`row row-${segment.review_status}${editing ? " row-editing" : ""}${playing ? " row-playing" : ""}`}
         aria-current={playing ? "true" : undefined}
+        data-segment-id={segment.id}
       >
         <td className="c-num" data-label="#">
           {segment.index + 1}

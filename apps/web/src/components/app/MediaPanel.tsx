@@ -9,6 +9,7 @@ import {
 import {
   isAudioProblem,
   isJobInFlight,
+  playableDubKinds,
   relativeTime,
   stageLabel,
   type Tone,
@@ -17,6 +18,7 @@ import { summarizeError } from "../../lib/errors";
 import { canRetryStalledJob, deriveWarnings } from "../../lib/warnings";
 import { DubPlayer } from "./DubPlayer";
 import { ExportCenter, type ExportsLoad } from "./ExportCenter";
+import { PlayerDock } from "./PlayerDock";
 import { SourcePlayer } from "./SourcePlayer";
 import { SegmentTable, type SegmentHandlers } from "./SegmentTable";
 import { StatusBadge } from "./StatusBadge";
@@ -114,6 +116,7 @@ export function MediaPanel({
   const mediaRef = useRef<HTMLMediaElement | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
   const sourceRef = useRef<HTMLVideoElement | null>(null);
+  const [sourcePlaying, setSourcePlaying] = useState(false);
 
   // selecting a line seeks the original video, so the reviewer sees what was said
   function seekTo(ms: number) {
@@ -121,6 +124,17 @@ export function MediaPanel({
     if (!el) return;
     el.currentTime = ms / 1000;
     void el.play().catch(() => undefined);
+  }
+  function toggleSource() {
+    const el = sourceRef.current;
+    if (!el) return;
+    if (el.paused) void el.play().catch(() => undefined);
+    else el.pause();
+  }
+  // only one track talks at a time, so the original and the dub never overlap
+  function onSourcePlaying(playing: boolean) {
+    setSourcePlaying(playing);
+    if (playing) mediaRef.current?.pause();
   }
   const [retryError, setRetryError] = useState<string | null>(null);
   const [approvingAll, setApprovingAll] = useState(false);
@@ -137,6 +151,8 @@ export function MediaPanel({
     .map((s) => s.id);
   const allApproved = total_count > 0 && approved_count === total_count;
   const dubReady = allApproved && usable_audio_count === total_count;
+  const hasDubPreview = playableDubKinds(exportJobs).length > 0;
+  const activeSegment = segments.find((s) => s.id === activeId);
   async function approveAll() {
     const flagged = segments.filter(
       (s) => s.review_status === "needs_changes",
@@ -192,6 +208,28 @@ export function MediaPanel({
                 : "Processing"}
         </StatusBadge>
       </header>
+
+      <PlayerDock
+        active={activeSegment}
+        playing={sourcePlaying}
+        onTogglePlay={toggleSource}
+        split={hasDubPreview}
+      >
+        <SourcePlayer
+          mediaId={media.id}
+          segments={segments}
+          videoRef={sourceRef}
+          onActive={setActiveId}
+          onPlayingChange={onSourcePlaying}
+        />
+        <DubPlayer
+          jobs={exportJobs}
+          segments={segments}
+          mediaRef={mediaRef}
+          onActive={setActiveId}
+          onPlay={() => sourceRef.current?.pause()}
+        />
+      </PlayerDock>
 
       {processing && (
         <div className="job" role="status" aria-live="polite">
@@ -387,21 +425,6 @@ export function MediaPanel({
             exportError={exportError}
             onReloadExports={onReloadExports}
             onExport={onExport}
-          />
-
-          <SourcePlayer
-            mediaId={media.id}
-            segments={segments}
-            videoRef={sourceRef}
-            onActive={setActiveId}
-          />
-
-          <DubPlayer
-            jobs={exportJobs}
-            segments={segments}
-            mediaRef={mediaRef}
-            activeId={activeId}
-            onActive={setActiveId}
           />
 
           <SegmentTable

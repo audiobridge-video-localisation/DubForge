@@ -9,11 +9,13 @@ export function SourcePlayer({
   segments,
   videoRef,
   onActive,
+  onPlayingChange,
 }: {
   mediaId: string;
   segments: Segment[];
   videoRef: RefObject<HTMLVideoElement | null>;
   onActive: (segmentId: string | null) => void;
+  onPlayingChange: (playing: boolean) => void;
 }) {
   function onTimeUpdate() {
     const ms = (videoRef.current?.currentTime ?? 0) * 1000;
@@ -22,7 +24,8 @@ export function SourcePlayer({
   }
 
   return (
-    <div className="source-player">
+    <div className="dock-pane source-player">
+      <span className="dock-label">Original</span>
       <video
         ref={videoRef}
         src={sourceMediaUrl(mediaId)}
@@ -30,6 +33,10 @@ export function SourcePlayer({
         preload="metadata"
         playsInline
         onTimeUpdate={onTimeUpdate}
+        onSeeked={onTimeUpdate}
+        onPlay={() => onPlayingChange(true)}
+        onPause={() => onPlayingChange(false)}
+        onEnded={() => onPlayingChange(false)}
       >
         Your browser can't play this video.
       </video>

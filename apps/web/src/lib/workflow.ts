@@ -6,6 +6,8 @@ import type {
   Project,
   Segment,
   SegmentAudioStatus,
+  ExportJob,
+  ExportKind,
 } from "../api/client";
 
 // What the app shows about a project is derived from data the API already returns.
@@ -247,4 +249,13 @@ export function speakerTone(label: string): number {
     hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
   }
   return hash % SPEAKER_TONES;
+}
+
+/** the export kinds that can be previewed right now, best first */
+export function playableDubKinds(
+  jobs: Partial<Record<ExportKind, ExportJob>>,
+): ExportKind[] {
+  return (["mp4", "mp3"] as const).filter(
+    (kind) => jobs[kind]?.status === "completed",
+  );
 }
