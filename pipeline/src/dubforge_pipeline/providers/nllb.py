@@ -87,7 +87,12 @@ class NLLBTranslationProvider(TranslationProvider):
         return translated
 
     def translate_candidates(
-        self, text: str, src_lang: str, tgt_lang: str, count: int = 1
+        self,
+        text: str,
+        src_lang: str,
+        tgt_lang: str,
+        count: int = 1,
+        context: list[str] | None = None,
     ) -> list[str]:
         if not text.strip():
             return [""]

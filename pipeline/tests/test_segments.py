@@ -122,7 +122,12 @@ class _AlternativesProvider(TranslationProvider):
         return "long " * 20
 
     def translate_candidates(
-        self, text: str, src_lang: str, tgt_lang: str, count: int = 1
+        self,
+        text: str,
+        src_lang: str,
+        tgt_lang: str,
+        count: int = 1,
+        context: list[str] | None = None,
     ) -> list[str]:
         assert count > 1
         return ["long " * 20, "mid " * 8, "short"]

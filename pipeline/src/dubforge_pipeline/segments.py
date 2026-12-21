@@ -47,6 +47,9 @@ def combine_segments(
 
 # alternatives asked of the translator per line when we can judge how long they will sound
 CANDIDATES_PER_LINE = 6
+# how many preceding lines' original text are passed as context (for providers that use it;
+# nllb/nllb-ct2 ignore it, an LLM-based provider can use it to get pronouns/tense right)
+CONTEXT_WINDOW = 2
 
 
 def choose_translation(candidates: list[str], room_ms: int, ms_per_char: float) -> str:
@@ -79,13 +82,14 @@ def translate_segments(
     """
     translated: list[Segment] = []
     for position, segment in enumerate(segments):
+        context = [s.text for s in segments[max(0, position - CONTEXT_WINDOW) : position]]
         if ms_per_char is None:
-            text = provider.translate(segment.text, src_lang, tgt_lang)
+            text = provider.translate(segment.text, src_lang, tgt_lang, context=context or None)
         else:
             following = segments[position + 1].start_ms if position + 1 < len(segments) else None
             room_ms = segment_room_ms(segment.start_ms, segment.duration_ms, following)
             candidates = provider.translate_candidates(
-                segment.text, src_lang, tgt_lang, count=CANDIDATES_PER_LINE
+                segment.text, src_lang, tgt_lang, count=CANDIDATES_PER_LINE, context=context or None
             )
             text = choose_translation(candidates, room_ms, ms_per_char)
         translated.append(segment.model_copy(update={"translated_text": text}))
