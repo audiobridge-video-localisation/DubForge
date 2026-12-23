@@ -21,6 +21,7 @@ import re
 import subprocess
 import tempfile
 import threading
+import time
 from pathlib import Path
 
 from dubforge_contracts.models import MAX_SPEEDUP, AudioResult
@@ -69,6 +70,11 @@ def _resolve_voice(
 
 _DEFAULT_RATE = "+0%"
 _RATE_PATTERN = re.compile(r"[+-][0-9]+%")
+# The unofficial edge-tts endpoint occasionally hands back an empty/truncated response
+# ("No audio was received...") for no discernible reason - a transient hiccup, not a bad
+# request - so it's worth a couple of retries before giving up and failing the whole line.
+_DEFAULT_MAX_ATTEMPTS = 3
+_DEFAULT_RETRY_BACKOFF_S = 1.5
 
 
 def _validate_rate(rate: str) -> str:
@@ -171,12 +177,19 @@ def _get_wav_duration_ms(wav_path: Path, timeout_s: int) -> int:
 
 class EdgeTTSProvider(TTSProvider):
     def __init__(
-        self, output_dir: str | None = None, timeout_s: int = 600, rate: str | None = None
+        self,
+        output_dir: str | None = None,
+        timeout_s: int = 600,
+        rate: str | None = None,
+        max_attempts: int = _DEFAULT_MAX_ATTEMPTS,
+        retry_backoff_s: float = _DEFAULT_RETRY_BACKOFF_S,
     ) -> None:
         self.output_dir = output_dir or tempfile.gettempdir()
         self.timeout_s = timeout_s
         # Speaking rate; falls back to the TTS_RATE env var, then "+0%" (unchanged speed).
         self.rate = _validate_rate(rate or os.environ.get("TTS_RATE") or _DEFAULT_RATE)
+        self.max_attempts = max_attempts
+        self.retry_backoff_s = retry_backoff_s
 
     def synthesize(
         self,
@@ -191,7 +204,7 @@ class EdgeTTSProvider(TTSProvider):
         with tempfile.TemporaryDirectory() as tmp_dir:
             tmp_wav_path = Path(tmp_dir) / "speech.wav"
 
-            def take(speedup: float) -> int:
+            def request_once(speedup: float) -> Path:
                 # TTS_RATE is the voice's normal pace; a speed-up for a long line goes on top.
                 rate = _rate_option(_rate_multiplier(self.rate) * speedup)
                 mp3_path = Path(tmp_dir) / f"speech-{speedup:.2f}.mp3"
@@ -204,6 +217,28 @@ class EdgeTTSProvider(TTSProvider):
                     raise RuntimeError(
                         "edge-tts produced no audio output (check internet connectivity)"
                     )
+                return mp3_path
+
+            def take(speedup: float) -> int:
+                last_error: Exception | None = None
+                mp3_path: Path | None = None
+                for attempt in range(1, self.max_attempts + 1):
+                    try:
+                        mp3_path = request_once(speedup)
+                        break
+                    except RuntimeError as exc:
+                        last_error = exc
+                        if attempt < self.max_attempts:
+                            logger.warning(
+                                "edge-tts attempt %d/%d failed, retrying: %s",
+                                attempt,
+                                self.max_attempts,
+                                exc,
+                            )
+                            time.sleep(self.retry_backoff_s * attempt)
+                if mp3_path is None:
+                    assert last_error is not None
+                    raise last_error
 
                 _convert_mp3_to_wav(mp3_path, tmp_wav_path, self.timeout_s)
                 return _get_wav_duration_ms(tmp_wav_path, self.timeout_s)
