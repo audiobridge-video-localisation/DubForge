@@ -951,7 +951,12 @@ class _Alternatives(MockTranslationProvider):
         self.asked = 0
 
     def translate_candidates(
-        self, text: str, src_lang: str, tgt_lang: str, count: int = 1
+        self,
+        text: str,
+        src_lang: str,
+        tgt_lang: str,
+        count: int = 1,
+        context: list[str] | None = None,
     ) -> list[str]:
         self.asked += 1
         if isinstance(self.candidates, Exception):
