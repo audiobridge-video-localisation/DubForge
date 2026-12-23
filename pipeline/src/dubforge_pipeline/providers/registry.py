@@ -2,6 +2,7 @@ import os
 from collections.abc import Callable
 
 from .base import STTProvider, TranslationProvider, TTSProvider
+from .claude_translate import ClaudeTranslationProvider
 from .edge_tts import EdgeTTSProvider
 from .mms_tts import MMSTTSProvider
 from .mock import MockSTTProvider, MockTranslationProvider, MockTTSProvider
@@ -22,6 +23,7 @@ _TRANSLATION_FACTORIES: dict[str, Callable[[], TranslationProvider]] = {
     "mock": lambda: MockTranslationProvider(),
     "nllb": lambda: NLLBTranslationProvider(),
     "nllb-ct2": lambda: NLLBCT2TranslationProvider(),
+    "claude": lambda: ClaudeTranslationProvider(),
 }
 
 _TTS_FACTORIES: dict[str, Callable[[], TTSProvider]] = {

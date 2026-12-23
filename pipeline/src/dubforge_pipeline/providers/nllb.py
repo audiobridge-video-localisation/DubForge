@@ -87,8 +87,15 @@ class NLLBTranslationProvider(TranslationProvider):
         return translated
 
     def translate_candidates(
-        self, text: str, src_lang: str, tgt_lang: str, count: int = 1
+        self,
+        text: str,
+        src_lang: str,
+        tgt_lang: str,
+        count: int = 1,
+        context: list[str] | None = None,
     ) -> list[str]:
+        # NLLB translates sentence-by-sentence with no context mechanism, so `context` is
+        # accepted (for signature compatibility with other providers) and ignored.
         if not text.strip():
             return [""]
         if count <= 1:

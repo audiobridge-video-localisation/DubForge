@@ -122,7 +122,12 @@ class _AlternativesProvider(TranslationProvider):
         return "long " * 20
 
     def translate_candidates(
-        self, text: str, src_lang: str, tgt_lang: str, count: int = 1
+        self,
+        text: str,
+        src_lang: str,
+        tgt_lang: str,
+        count: int = 1,
+        context: list[str] | None = None,
     ) -> list[str]:
         assert count > 1
         return ["long " * 20, "mid " * 8, "short"]
@@ -144,3 +149,36 @@ def test_translate_segments_without_a_speech_rate_uses_the_first_translation() -
     picked = translate_segments([_line(0, 1000)], _AlternativesProvider(), "en", "hi")
 
     assert picked[0].translated_text == "long " * 20
+
+
+class _ContextCapturingProvider(TranslationProvider):
+    """Records the context each line was translated with, to check the sliding window."""
+
+    def __init__(self) -> None:
+        self.seen: list[tuple[str, list[str] | None]] = []
+
+    def translate(
+        self, text: str, src_lang: str, tgt_lang: str, context: list[str] | None = None
+    ) -> str:
+        self.seen.append((text, context))
+        return text
+
+
+def test_translate_segments_passes_a_sliding_window_of_preceding_lines_as_context() -> None:
+    segments = [
+        _line(0, 1000, "one"),
+        _line(1000, 2000, "two"),
+        _line(2000, 3000, "three"),
+        _line(3000, 4000, "four"),
+    ]
+    provider = _ContextCapturingProvider()
+
+    translate_segments(segments, provider, "en", "hi")
+
+    assert provider.seen == [
+        ("one", None),
+        ("two", ["one"]),
+        ("three", ["one", "two"]),
+        # CONTEXT_WINDOW=2: only the two lines right before "four", not "one"
+        ("four", ["two", "three"]),
+    ]
