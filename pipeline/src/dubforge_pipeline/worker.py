@@ -57,6 +57,11 @@ from dubforge_pipeline.providers.registry import (
 from dubforge_pipeline.segments import combine_segments, translate_segments
 from dubforge_pipeline.speech_rate import get_ms_per_char, record_take
 from dubforge_pipeline.timing import merge_short_segments
+from dubforge_pipeline.translation_qa import (
+    TranslationQAChecker,
+    qa_check_enabled,
+    run_translation_qa,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -67,6 +72,7 @@ _SUBTITLE_LANGUAGE = {"hi": "hin", "bn": "ben"}
 
 _translator_cache: TranslationProvider | None = None
 _tts_provider_cache: TTSProvider | None = None
+_qa_checker_cache: TranslationQAChecker | None = None
 
 
 def _report(
@@ -125,11 +131,29 @@ def _voice_key(lang: str) -> str:
     return f"{type(_get_tts_provider()).__name__}:{lang}"
 
 
+def _get_qa_checker() -> TranslationQAChecker | None:
+    """None when TRANSLATION_QA_CHECK isn't on, or ANTHROPIC_API_KEY is missing either way."""
+    if not qa_check_enabled():
+        return None
+    global _qa_checker_cache
+    if _qa_checker_cache is None:
+        try:
+            _qa_checker_cache = TranslationQAChecker()
+        except ValueError:
+            logger.warning(
+                "TRANSLATION_QA_CHECK is on but ANTHROPIC_API_KEY is missing; skipping the "
+                "translation QA check for this job"
+            )
+            return None
+    return _qa_checker_cache
+
+
 def reset_provider_cache() -> None:
     """Test hook: clear cached providers so tests can swap env/providers freely."""
-    global _translator_cache, _tts_provider_cache
+    global _translator_cache, _tts_provider_cache, _qa_checker_cache
     _translator_cache = None
     _tts_provider_cache = None
+    _qa_checker_cache = None
 
 
 def _persist_artifact_audio(audio_path: str, storage_root: str, artifact_id: str) -> str:
@@ -230,6 +254,12 @@ def process_job(
             # pick translations that the voice can say in the time each line has
             ms_per_char=get_ms_per_char(storage_root, _voice_key(tgt_lang)),
         )
+
+        qa_checker = _get_qa_checker()
+        if qa_checker is not None:
+            segments = run_translation_qa(
+                segments, qa_checker, src_lang=src_lang, tgt_lang=tgt_lang
+            )
 
         _report(client, api_base_url, job_id, JobStatus.PROCESSING, progress=90)
         _submit_segments(client, api_base_url, str(message.media_id), segments)

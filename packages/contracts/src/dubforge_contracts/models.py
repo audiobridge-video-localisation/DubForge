@@ -245,6 +245,10 @@ class Segment(BaseModel):
     text: str
     translated_text: str | None = None
     translation_source: TranslationSource = TranslationSource.MACHINE
+    # Set by an automated QA pass after translation (see pipeline's translation_qa.py): a short
+    # note when the translation may not match the original's meaning, otherwise None. This is
+    # advisory, shown to a reviewer - it never blocks approval or export on its own.
+    translation_quality_note: str | None = None
     review_status: SegmentReviewStatus = SegmentReviewStatus.PENDING
     artifact: Artifact | None = None
     audio_status: SegmentAudioStatus = SegmentAudioStatus.NO_AUDIO
