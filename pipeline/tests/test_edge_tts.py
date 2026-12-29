@@ -38,11 +38,21 @@ class FakeCommunicate:
     empty_output_count_then_succeed = 0
     save_calls = 0
     rates: list[str] = []
+    # (connect_timeout, receive_timeout) passed on the most recent construction, if any
+    last_timeouts: tuple[int | None, int | None] | None = None
 
-    def __init__(self, text: str, voice: str, rate: str = "+0%") -> None:
+    def __init__(
+        self,
+        text: str,
+        voice: str,
+        rate: str = "+0%",
+        connect_timeout: int | None = None,
+        receive_timeout: int | None = None,
+    ) -> None:
         self.text = text
         self.voice = voice
         self.rate = rate
+        FakeCommunicate.last_timeouts = (connect_timeout, receive_timeout)
 
     async def save(self, path: str) -> None:
         FakeCommunicate.save_calls += 1
@@ -65,6 +75,7 @@ def _reset_fake_communicate() -> None:
     FakeCommunicate.empty_output_count_then_succeed = 0
     FakeCommunicate.save_calls = 0
     FakeCommunicate.rates = []
+    FakeCommunicate.last_timeouts = None
 
 
 @pytest.fixture(autouse=True)
@@ -272,3 +283,46 @@ def test_synthesize_empty_output_is_also_retried(tmp_path: Path, mock_edge_tts: 
 
     assert Path(result.audio_path).exists()
     assert FakeCommunicate.save_calls == 2
+
+
+def test_max_attempts_below_one_is_rejected(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="max_attempts"):
+        EdgeTTSProvider(output_dir=str(tmp_path), max_attempts=0)
+
+
+def test_receive_timeout_defaults_well_below_edge_ttss_own_default(
+    tmp_path: Path, mock_edge_tts: None
+) -> None:
+    # edge_tts.Communicate itself defaults to receive_timeout=60s; a hung (not instantly
+    # failing) connection would otherwise cost a full minute per attempt. One dubbing line is
+    # a few seconds of speech at most, so our default should be well under that.
+    EdgeTTSProvider(output_dir=str(tmp_path)).synthesize("Hello there.", "hi")
+
+    assert FakeCommunicate.last_timeouts is not None
+    connect_timeout, receive_timeout = FakeCommunicate.last_timeouts
+    assert receive_timeout is not None
+    assert receive_timeout < 60
+
+
+def test_custom_timeouts_are_passed_through(tmp_path: Path, mock_edge_tts: None) -> None:
+    EdgeTTSProvider(output_dir=str(tmp_path), connect_timeout_s=5, receive_timeout_s=12).synthesize(
+        "Hello there.", "hi"
+    )
+
+    assert FakeCommunicate.last_timeouts == (5, 12)
+
+
+def test_missing_edge_tts_package_fails_fast_without_retrying(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Simulate the 'tts-edge' extra not being installed: Python raises ModuleNotFoundError for
+    # an import whose sys.modules entry is None.
+    monkeypatch.setitem(sys.modules, "edge_tts", None)
+    provider = EdgeTTSProvider(output_dir=str(tmp_path), max_attempts=3, retry_backoff_s=0)
+
+    with pytest.raises(RuntimeError, match="not installed"):
+        provider.synthesize("Hello.", "hi")
+
+    # a missing install is a config problem, not a transient hiccup - it should fail once,
+    # before any retry attempt even starts
+    assert FakeCommunicate.save_calls == 0
