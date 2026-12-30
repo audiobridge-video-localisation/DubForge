@@ -23,6 +23,8 @@ import { SourcePlayer } from "./SourcePlayer";
 import { SegmentTable, type SegmentHandlers } from "./SegmentTable";
 import { StatusBadge } from "./StatusBadge";
 
+type Track = "source" | "dub";
+
 const JOB_TONE: Record<string, Tone> = {
   pending: "info",
   processing: "info",
@@ -116,7 +118,9 @@ export function MediaPanel({
   const mediaRef = useRef<HTMLMediaElement | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
   const sourceRef = useRef<HTMLVideoElement | null>(null);
-  const [sourcePlaying, setSourcePlaying] = useState(false);
+  // which track is playing now, and which one the dock's play button should resume
+  const [playingTrack, setPlayingTrack] = useState<Track | null>(null);
+  const [lastTrack, setLastTrack] = useState<Track>("source");
 
   // selecting a line seeks the original video, so the reviewer sees what was said
   function seekTo(ms: number) {
@@ -125,16 +129,28 @@ export function MediaPanel({
     el.currentTime = ms / 1000;
     void el.play().catch(() => undefined);
   }
-  function toggleSource() {
-    const el = sourceRef.current;
-    if (!el) return;
-    if (el.paused) void el.play().catch(() => undefined);
-    else el.pause();
+  function trackElement(track: Track): HTMLMediaElement | null {
+    return track === "source" ? sourceRef.current : mediaRef.current;
+  }
+  // the dock's button pauses whatever is playing, else resumes the track used last
+  // (falling back to the original when the dub has gone, e.g. during a re-export)
+  function togglePlay() {
+    if (playingTrack) {
+      trackElement(playingTrack)?.pause();
+      return;
+    }
+    const el = trackElement(lastTrack) ?? sourceRef.current;
+    void el?.play().catch(() => undefined);
   }
   // only one track talks at a time, so the original and the dub never overlap
-  function onSourcePlaying(playing: boolean) {
-    setSourcePlaying(playing);
-    if (playing) mediaRef.current?.pause();
+  function onTrackPlaying(track: Track, playing: boolean) {
+    if (playing) {
+      setPlayingTrack(track);
+      setLastTrack(track);
+      trackElement(track === "source" ? "dub" : "source")?.pause();
+    } else {
+      setPlayingTrack((current) => (current === track ? null : current));
+    }
   }
   const [retryError, setRetryError] = useState<string | null>(null);
   const [approvingAll, setApprovingAll] = useState(false);
@@ -211,8 +227,13 @@ export function MediaPanel({
 
       <PlayerDock
         active={activeSegment}
-        playing={sourcePlaying}
-        onTogglePlay={toggleSource}
+        playing={playingTrack !== null}
+        track={
+          (playingTrack ?? lastTrack) === "dub" && hasDubPreview
+            ? "dub"
+            : "original"
+        }
+        onTogglePlay={togglePlay}
         split={hasDubPreview}
       >
         <SourcePlayer
@@ -220,14 +241,14 @@ export function MediaPanel({
           segments={segments}
           videoRef={sourceRef}
           onActive={setActiveId}
-          onPlayingChange={onSourcePlaying}
+          onPlayingChange={(playing) => onTrackPlaying("source", playing)}
         />
         <DubPlayer
           jobs={exportJobs}
           segments={segments}
           mediaRef={mediaRef}
           onActive={setActiveId}
-          onPlay={() => sourceRef.current?.pause()}
+          onPlayingChange={(playing) => onTrackPlaying("dub", playing)}
         />
       </PlayerDock>
 

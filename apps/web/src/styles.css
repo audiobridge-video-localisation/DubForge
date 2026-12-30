@@ -1005,6 +1005,17 @@ a {
   min-width: 38px;
   justify-content: center;
 }
+.app .dock-track {
+  flex: 0 0 auto;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--a-soft);
+  color: var(--a-muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
 .app .dock-now {
   flex: 1 1 auto;
   min-width: 0;
