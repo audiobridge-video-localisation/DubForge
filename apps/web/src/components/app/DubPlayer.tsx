@@ -16,14 +16,14 @@ export function DubPlayer({
   segments,
   mediaRef,
   onActive,
-  onPlay,
+  onPlayingChange,
 }: {
   jobs: Partial<Record<ExportKind, ExportJob>>;
   segments: Segment[];
   mediaRef: RefObject<HTMLMediaElement | null>;
   onActive: (segmentId: string | null) => void;
-  /** called when the dub starts, so the original can stop talking over it */
-  onPlay: () => void;
+  /** reports play/stop, so the dock's play button can control the dub too */
+  onPlayingChange: (playing: boolean) => void;
 }) {
   const ready = playableDubKinds(jobs);
   const [chosen, setChosen] = useState<ExportKind | null>(null);
@@ -33,7 +33,14 @@ export function DubPlayer({
   const frame = useRef(0);
   useEffect(() => () => cancelAnimationFrame(frame.current), []);
 
-  if (!job || !kind) return null;
+  // switching Video/Audio, a re-export, or the dub going away unmounts the element
+  // without a pause event, so say it stopped rather than leave the dock thinking it plays
+  const src = job ? exportDownloadUrl(job.id) : null;
+  const reportPlaying = useRef(onPlayingChange);
+  reportPlaying.current = onPlayingChange;
+  useEffect(() => () => reportPlaying.current(false), [src, kind]);
+
+  if (!job || !kind || !src) return null;
 
   const stale = segments.some(
     (s) =>
@@ -56,15 +63,20 @@ export function DubPlayer({
     tick();
   }
 
-  const src = exportDownloadUrl(job.id);
   const events = {
     onPlay: () => {
-      onPlay();
+      onPlayingChange(true);
       cancelAnimationFrame(frame.current);
       loop();
     },
-    onPause: stop,
-    onEnded: stop,
+    onPause: () => {
+      onPlayingChange(false);
+      stop();
+    },
+    onEnded: () => {
+      onPlayingChange(false);
+      stop();
+    },
     onSeeked: tick,
     onTimeUpdate: tick,
   };

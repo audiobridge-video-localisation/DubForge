@@ -28,12 +28,15 @@ function writeCollapsed(value: boolean) {
 export function PlayerDock({
   active,
   playing,
+  track,
   onTogglePlay,
   split,
   children,
 }: {
   active: Segment | undefined;
   playing: boolean;
+  /** the track the play button acts on: the one playing, else the one used last */
+  track: "original" | "dub";
   onTogglePlay: () => void;
   /** true when the original and the dub sit side by side */
   split: boolean;
@@ -76,11 +79,14 @@ export function PlayerDock({
         <button
           type="button"
           className="btn btn-sm btn-primary dock-play"
-          aria-label={playing ? "Pause original video" : "Play original video"}
+          aria-label={`${playing ? "Pause" : "Play"} ${track === "dub" ? "the dub" : "the original video"}`}
           onClick={onTogglePlay}
         >
           {playing ? "❚❚" : "▶"}
         </button>
+        <span className="dock-track">
+          {track === "dub" ? "Dub" : "Original"}
+        </span>
         <p className="dock-now" aria-live="polite">
           {active ? (
             <>
