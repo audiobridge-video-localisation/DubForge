@@ -21,6 +21,7 @@ import re
 import subprocess
 import tempfile
 import threading
+import time
 from pathlib import Path
 
 from dubforge_contracts.models import MAX_SPEEDUP, AudioResult
@@ -69,6 +70,19 @@ def _resolve_voice(
 
 _DEFAULT_RATE = "+0%"
 _RATE_PATTERN = re.compile(r"[+-][0-9]+%")
+# The unofficial edge-tts endpoint occasionally hands back an empty response ("No audio was
+# received...") for no discernible reason - a transient hiccup, not a bad request - so it's
+# worth a couple of retries before giving up and failing the whole line. This only catches an
+# empty output file; a genuinely truncated-but-nonzero response isn't specifically detected
+# here, but should still surface downstream as a too-short/mismatched take.
+_DEFAULT_MAX_ATTEMPTS = 3
+_DEFAULT_RETRY_BACKOFF_S = 1.5
+# edge_tts.Communicate's own default (60s) means a connection that accepts but then hangs costs
+# a full minute per attempt - with retries, a single line can block for minutes during an
+# outage, and the worker processes one job at a time, so that stalls everything queued behind
+# it. One dubbing line is at most a few seconds of speech, so 20s is generous.
+_DEFAULT_CONNECT_TIMEOUT_S = 10
+_DEFAULT_RECEIVE_TIMEOUT_S = 20
 
 
 def _validate_rate(rate: str) -> str:
@@ -88,11 +102,24 @@ def _rate_option(multiplier: float) -> str:
     return f"{round((multiplier - 1) * 100):+d}%"
 
 
-def _run_edge_tts_sync(text: str, voice: str, mp3_path: Path, rate: str = _DEFAULT_RATE) -> None:
+def _run_edge_tts_sync(
+    text: str,
+    voice: str,
+    mp3_path: Path,
+    rate: str = _DEFAULT_RATE,
+    connect_timeout_s: int = _DEFAULT_CONNECT_TIMEOUT_S,
+    receive_timeout_s: int = _DEFAULT_RECEIVE_TIMEOUT_S,
+) -> None:
     import edge_tts
 
     async def _synthesize() -> None:
-        communicate = edge_tts.Communicate(text, voice, rate=rate)
+        communicate = edge_tts.Communicate(
+            text,
+            voice,
+            rate=rate,
+            connect_timeout=connect_timeout_s,
+            receive_timeout=receive_timeout_s,
+        )
         await communicate.save(str(mp3_path))
 
     try:
@@ -171,12 +198,25 @@ def _get_wav_duration_ms(wav_path: Path, timeout_s: int) -> int:
 
 class EdgeTTSProvider(TTSProvider):
     def __init__(
-        self, output_dir: str | None = None, timeout_s: int = 600, rate: str | None = None
+        self,
+        output_dir: str | None = None,
+        timeout_s: int = 600,
+        rate: str | None = None,
+        max_attempts: int = _DEFAULT_MAX_ATTEMPTS,
+        retry_backoff_s: float = _DEFAULT_RETRY_BACKOFF_S,
+        connect_timeout_s: int = _DEFAULT_CONNECT_TIMEOUT_S,
+        receive_timeout_s: int = _DEFAULT_RECEIVE_TIMEOUT_S,
     ) -> None:
+        if max_attempts < 1:
+            raise ValueError(f"max_attempts must be at least 1, got {max_attempts}")
         self.output_dir = output_dir or tempfile.gettempdir()
         self.timeout_s = timeout_s
         # Speaking rate; falls back to the TTS_RATE env var, then "+0%" (unchanged speed).
         self.rate = _validate_rate(rate or os.environ.get("TTS_RATE") or _DEFAULT_RATE)
+        self.max_attempts = max_attempts
+        self.retry_backoff_s = retry_backoff_s
+        self.connect_timeout_s = connect_timeout_s
+        self.receive_timeout_s = receive_timeout_s
 
     def synthesize(
         self,
@@ -188,15 +228,32 @@ class EdgeTTSProvider(TTSProvider):
     ) -> AudioResult:
         voice = _resolve_voice(voice_profile, speaker_index, voice_gender)
 
+        # Imported once, outside the retry loop below: a missing install (e.g. the 'tts-edge'
+        # extra wasn't included in this image) is a config problem, not a transient hiccup, and
+        # shouldn't cost 3 retries' worth of sleeping before failing the same way regardless.
+        try:
+            import edge_tts  # noqa: F401
+        except ImportError as exc:
+            raise RuntimeError(
+                "edge-tts package is not installed - is the 'tts-edge' extra in this image?"
+            ) from exc
+
         with tempfile.TemporaryDirectory() as tmp_dir:
             tmp_wav_path = Path(tmp_dir) / "speech.wav"
 
-            def take(speedup: float) -> int:
+            def request_once(speedup: float) -> Path:
                 # TTS_RATE is the voice's normal pace; a speed-up for a long line goes on top.
                 rate = _rate_option(_rate_multiplier(self.rate) * speedup)
                 mp3_path = Path(tmp_dir) / f"speech-{speedup:.2f}.mp3"
                 try:
-                    _run_edge_tts_sync(text, voice, mp3_path, rate)
+                    _run_edge_tts_sync(
+                        text,
+                        voice,
+                        mp3_path,
+                        rate,
+                        connect_timeout_s=self.connect_timeout_s,
+                        receive_timeout_s=self.receive_timeout_s,
+                    )
                 except Exception as exc:
                     raise RuntimeError(f"edge-tts request failed: {exc}") from exc
 
@@ -204,6 +261,28 @@ class EdgeTTSProvider(TTSProvider):
                     raise RuntimeError(
                         "edge-tts produced no audio output (check internet connectivity)"
                     )
+                return mp3_path
+
+            def take(speedup: float) -> int:
+                last_error: Exception | None = None
+                mp3_path: Path | None = None
+                for attempt in range(1, self.max_attempts + 1):
+                    try:
+                        mp3_path = request_once(speedup)
+                        break
+                    except RuntimeError as exc:
+                        last_error = exc
+                        if attempt < self.max_attempts:
+                            logger.warning(
+                                "edge-tts attempt %d/%d failed, retrying: %s",
+                                attempt,
+                                self.max_attempts,
+                                exc,
+                            )
+                            time.sleep(self.retry_backoff_s * attempt)
+                if mp3_path is None:
+                    assert last_error is not None
+                    raise last_error
 
                 _convert_mp3_to_wav(mp3_path, tmp_wav_path, self.timeout_s)
                 return _get_wav_duration_ms(tmp_wav_path, self.timeout_s)
