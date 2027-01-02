@@ -1,3 +1,5 @@
+import json
+
 import httpx
 import pytest
 
@@ -99,8 +101,62 @@ def test_check_unparseable_json_returns_none() -> None:
 
 def test_missing_api_key_raises(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("TRANSLATION_QA_BACKEND", raising=False)
     with pytest.raises(ValueError):
         TranslationQAChecker()
+
+
+def test_invalid_backend_raises() -> None:
+    with pytest.raises(ValueError):
+        TranslationQAChecker(api_key="test-key", backend="grok")
+
+
+def test_groq_backend_missing_api_key_raises(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    with pytest.raises(ValueError):
+        TranslationQAChecker(backend="groq")
+
+
+def _openai_style_response(text: str) -> httpx.Response:
+    return httpx.Response(200, json={"choices": [{"message": {"content": text}}]})
+
+
+def test_groq_backend_check_ok_returns_none() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.headers["authorization"] == "Bearer test-groq-key"
+        return _openai_style_response('{"ok": true}')
+
+    with _mock_client(httpx.MockTransport(handler)) as client:
+        checker = TranslationQAChecker(backend="groq", api_key="test-groq-key", client=client)
+        assert checker.check("hello", "namaste", "en", "hi") is None
+
+
+def test_groq_backend_check_flagged_returns_reason() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return _openai_style_response('{"ok": false, "reason": "literal, unnatural phrasing"}')
+
+    with _mock_client(httpx.MockTransport(handler)) as client:
+        checker = TranslationQAChecker(backend="groq", api_key="test-groq-key", client=client)
+        result = checker.check("hello", "wrong", "en", "hi")
+        assert result == "literal, unnatural phrasing"
+
+
+def test_groq_backend_uses_openai_compatible_request_body() -> None:
+    captured: dict = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["body"] = json.loads(request.content)
+        return _openai_style_response('{"ok": true}')
+
+    with _mock_client(httpx.MockTransport(handler)) as client:
+        checker = TranslationQAChecker(
+            backend="groq", api_key="test-groq-key", model="llama-3.1-8b-instant", client=client
+        )
+        checker.check("hello", "namaste", "en", "hi")
+
+    assert captured["body"]["model"] == "llama-3.1-8b-instant"
+    assert captured["body"]["messages"][0]["role"] == "system"
+    assert captured["body"]["messages"][1]["role"] == "user"
 
 
 def test_qa_check_enabled(monkeypatch: pytest.MonkeyPatch) -> None:

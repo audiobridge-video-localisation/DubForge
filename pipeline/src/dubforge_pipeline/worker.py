@@ -132,17 +132,18 @@ def _voice_key(lang: str) -> str:
 
 
 def _get_qa_checker() -> TranslationQAChecker | None:
-    """None when TRANSLATION_QA_CHECK isn't on, or ANTHROPIC_API_KEY is missing either way."""
+    """None when TRANSLATION_QA_CHECK isn't on, or its backend's API key is missing either way."""
     if not qa_check_enabled():
         return None
     global _qa_checker_cache
     if _qa_checker_cache is None:
         try:
             _qa_checker_cache = TranslationQAChecker()
-        except ValueError:
+        except ValueError as exc:
             logger.warning(
-                "TRANSLATION_QA_CHECK is on but ANTHROPIC_API_KEY is missing; skipping the "
-                "translation QA check for this job"
+                "TRANSLATION_QA_CHECK is on but could not start the checker (%s); skipping the "
+                "translation QA check for this job",
+                exc,
             )
             return None
     return _qa_checker_cache

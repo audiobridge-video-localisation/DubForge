@@ -6,14 +6,21 @@ reviewer a head start on which lines deserve a closer look. It never blocks revi
 its own - see `translation_quality_note` on the Segment contract, which a human edit clears
 (apps/api/src/dubforge_api/routers/segments.py).
 
-Opt-in via TRANSLATION_QA_CHECK=1 (needs ANTHROPIC_API_KEY) - see worker.py's _get_qa_checker.
-Off by default: every line here is one more API call per job, on top of translation itself.
+Opt-in via TRANSLATION_QA_CHECK=1 - see worker.py's _get_qa_checker. Off by default: every line
+here is one more LLM call per job, on top of translation itself.
+
+Backend is picked via TRANSLATION_QA_BACKEND ("anthropic", the default, or "groq"):
+  - anthropic: needs ANTHROPIC_API_KEY. Model: ANTHROPIC_TRANSLATION_MODEL (default below).
+  - groq: needs GROQ_API_KEY. Model: GROQ_QA_MODEL (default below). Groq's chat-completions API
+    is OpenAI-compatible, so it's a cheaper/faster stand-in for local testing or for teams
+    without Anthropic access - same prompt, same advisory contract, different wire format.
 """
 
 import json
 import logging
 import os
 import time
+from typing import Any
 
 import httpx
 
@@ -21,14 +28,19 @@ from dubforge_contracts.models import Segment
 
 logger = logging.getLogger(__name__)
 
-_API_URL = "https://api.anthropic.com/v1/messages"
+_ANTHROPIC_API_URL = "https://api.anthropic.com/v1/messages"
 _ANTHROPIC_VERSION = "2023-06-01"
-_DEFAULT_MODEL = "claude-haiku-5-5"
+_DEFAULT_ANTHROPIC_MODEL = "claude-haiku-5-5"
+
+_GROQ_API_URL = "https://api.groq.com/openai/v1/chat/completions"
+_DEFAULT_GROQ_MODEL = "llama-3.1-8b-instant"
+
 _DEFAULT_MAX_TOKENS = 200
 _DEFAULT_TIMEOUT_S = 20.0
 _RETRYABLE_STATUS = {408, 429, 500, 502, 503, 529}
 _MAX_ATTEMPTS = 2
 _RETRY_BACKOFF_S = 1.0
+_VALID_BACKENDS = {"anthropic", "groq"}
 
 _LANG_NAMES = {
     "en": "English",
@@ -49,14 +61,36 @@ class TranslationQAChecker:
         client: httpx.Client | None = None,
         timeout_s: float = _DEFAULT_TIMEOUT_S,
         retry_backoff_s: float = _RETRY_BACKOFF_S,
+        backend: str | None = None,
     ) -> None:
-        resolved_key = api_key or os.environ.get("ANTHROPIC_API_KEY")
-        if not resolved_key:
+        resolved_backend = (
+            (backend or os.environ.get("TRANSLATION_QA_BACKEND", "anthropic")).strip().lower()
+        )
+        if resolved_backend not in _VALID_BACKENDS:
             raise ValueError(
-                "TranslationQAChecker needs ANTHROPIC_API_KEY (or an explicit api_key)"
+                f"TRANSLATION_QA_BACKEND must be one of {sorted(_VALID_BACKENDS)}, "
+                f"got {resolved_backend!r}"
             )
+        self.backend = resolved_backend
+
+        if self.backend == "groq":
+            resolved_key = api_key or os.environ.get("GROQ_API_KEY")
+            if not resolved_key:
+                raise ValueError(
+                    "TranslationQAChecker backend=groq needs GROQ_API_KEY (or an explicit api_key)"
+                )
+            self.model = model or os.environ.get("GROQ_QA_MODEL", _DEFAULT_GROQ_MODEL)
+        else:
+            resolved_key = api_key or os.environ.get("ANTHROPIC_API_KEY")
+            if not resolved_key:
+                raise ValueError(
+                    "TranslationQAChecker needs ANTHROPIC_API_KEY (or an explicit api_key)"
+                )
+            self.model = model or os.environ.get(
+                "ANTHROPIC_TRANSLATION_MODEL", _DEFAULT_ANTHROPIC_MODEL
+            )
+
         self.api_key: str = resolved_key
-        self.model = model or os.environ.get("ANTHROPIC_TRANSLATION_MODEL", _DEFAULT_MODEL)
         self._owned_client = client is None
         self._client = client or httpx.Client(timeout=timeout_s)
         self.retry_backoff_s = retry_backoff_s
@@ -93,7 +127,25 @@ class TranslationQAChecker:
             return None
         return _parse_verdict(raw)
 
-    def _call(self, system: str, user: str) -> str:
+    def _request(self, system: str, user: str) -> tuple[str, dict[str, str], dict[str, Any]]:
+        """Builds the (url, headers, body) for this backend - everything else is shared."""
+        if self.backend == "groq":
+            url = _GROQ_API_URL
+            headers = {
+                "Authorization": f"Bearer {self.api_key}",
+                "content-type": "application/json",
+            }
+            body = {
+                "model": self.model,
+                "max_tokens": _DEFAULT_MAX_TOKENS,
+                "messages": [
+                    {"role": "system", "content": system},
+                    {"role": "user", "content": user},
+                ],
+            }
+            return url, headers, body
+
+        url = _ANTHROPIC_API_URL
         headers = {
             "x-api-key": self.api_key,
             "anthropic-version": _ANTHROPIC_VERSION,
@@ -105,21 +157,33 @@ class TranslationQAChecker:
             "system": system,
             "messages": [{"role": "user", "content": user}],
         }
+        return url, headers, body
+
+    def _extract_text(self, data: dict[str, Any]) -> str:
+        if self.backend == "groq":
+            choices = data.get("choices", [])
+            if not choices:
+                return ""
+            return (choices[0].get("message", {}).get("content") or "").strip()
+
+        return "".join(
+            block.get("text", "")
+            for block in data.get("content", [])
+            if block.get("type") == "text"
+        ).strip()
+
+    def _call(self, system: str, user: str) -> str:
+        url, headers, body = self._request(system, user)
 
         last_error: Exception | None = None
         for attempt in range(1, _MAX_ATTEMPTS + 1):
             try:
-                response = self._client.post(_API_URL, headers=headers, json=body)
+                response = self._client.post(url, headers=headers, json=body)
             except httpx.HTTPError as exc:
                 last_error = exc
             else:
                 if response.status_code == 200:
-                    data = response.json()
-                    return "".join(
-                        block.get("text", "")
-                        for block in data.get("content", [])
-                        if block.get("type") == "text"
-                    ).strip()
+                    return self._extract_text(response.json())
                 if response.status_code not in _RETRYABLE_STATUS:
                     response.raise_for_status()
                 last_error = httpx.HTTPStatusError(
