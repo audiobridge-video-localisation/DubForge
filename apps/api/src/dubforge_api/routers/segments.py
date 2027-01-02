@@ -82,6 +82,8 @@ async def update_segment(
         segment.translated_text = payload.translated_text
         # from now on the worker must not swap in a different wording
         segment.translation_source = TranslationSource.EDITED.value
+        # the note was about the machine's wording, not whatever the person just wrote
+        segment.translation_quality_note = None
         changed = True
     if payload.speaker_label is not None:
         segment.speaker_label = payload.speaker_label

@@ -89,6 +89,7 @@ async def replace_segments(
             text=segment.text,
             translated_text=segment.translated_text,
             translation_source=segment.translation_source.value,
+            translation_quality_note=segment.translation_quality_note,
         )
         for segment in payload
     )

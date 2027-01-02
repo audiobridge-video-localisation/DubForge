@@ -82,6 +82,7 @@ class Segment(Base):
     translation_source: Mapped[str] = mapped_column(
         String(20), nullable=False, default=TranslationSource.MACHINE.value
     )
+    translation_quality_note: Mapped[str | None] = mapped_column(Text, nullable=True)
     review_status: Mapped[str] = mapped_column(
         String(20), nullable=False, default=SegmentReviewStatus.PENDING.value
     )

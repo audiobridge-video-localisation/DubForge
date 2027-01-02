@@ -73,6 +73,7 @@ def segment_to_contract(
         text=segment.text,
         translated_text=segment.translated_text,
         translation_source=TranslationSource(segment.translation_source),
+        translation_quality_note=segment.translation_quality_note,
         review_status=SegmentReviewStatus(segment.review_status),
         artifact=artifact_contract,
         audio_status=compute_audio_status(segment.duration_ms, artifact_contract, room_ms),
